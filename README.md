@@ -2,11 +2,25 @@
 
 An MCP server for [Lexware Office](https://www.lexware.de/lexware-office/) (formerly Lexoffice). It lets MCP-capable assistants query and manage contacts, sales documents, vouchers, files, payments, webhooks, and reference data through the Lexware Office public API.
 
+> **Community project, not affiliated with Lexware.** This server is not offered, endorsed, or supported by Lexware or the Haufe Group. You run it yourself with your own Public API key; no keys or data pass through the maintainers. Using it means you accept Lexware's [Public API Lizenz- und Nutzungsbedingungen](https://agb.lexware.de/lexware-office/public-api-lizenz--und-nutzungsbedingungen). Under Section III, whatever your AI assistant does through your key counts as your own action, so review writes before they take effect.
+
 The server uses **Code Mode**: instead of one MCP tool per API endpoint, it exposes two tools — `search` to explore a curated Lexware API catalog and `execute` to run constrained, sandboxed API workflows. This keeps the tool surface small while covering the whole API, including pagination, aggregation, and multi-step reporting in a single call.
 
 > Upgrading from 1.x? The legacy tool-per-endpoint server was removed in 2.0.0. See [docs/guide.md#migrating-from-1x](docs/guide.md#migrating-from-1x).
 >
 > Using `contentPath` uploads? They now require `LEXWARE_OFFICE_UPLOAD_DIRS`. See [docs/guide.md#migrating-contentpath-requires-lexware_office_upload_dirs](docs/guide.md#migrating-contentpath-requires-lexware_office_upload_dirs).
+
+## Official Lexware MCP or this server?
+
+Lexware runs an [official MCP server](https://developers.lexware.io/mcp/docs/) at `https://mcp.lexware.de/mcp` (Lexware Office XL). Use it if you want a one-click OAuth connector in Claude Desktop or ChatGPT, the two clients it currently supports.
+
+Use this server if you need:
+
+- **Any MCP client**: Claude Code, Cursor, VS Code, local models, or headless agents.
+- **File uploads**: receipts uploaded and waited on until Lexware's text recognition finishes.
+- **Webhooks** (event subscriptions).
+- **Multi-step reports in one call**: pagination, aggregation, and state between calls.
+- **Write controls**: read-only by default, a write allowlist, dry runs, and an audit log of every request.
 
 ## Features
 
@@ -91,7 +105,7 @@ See [docs/guide.md](docs/guide.md#binary-safe-file-uploads) for details and all 
 
 ### Get a Lexware Office API key
 
-Create an API key at <https://app.lexware.de/addons/public-api>.
+Create an API key at <https://app.lexware.de/addons/public-api>. The key belongs to your Lexware Office account: keep it to yourself and do not share it with others.
 
 ### Prerequisites
 
