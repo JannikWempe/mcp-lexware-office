@@ -26,6 +26,7 @@ try {
 const client = new LexwareApiClient({
 	apiKey: config.apiKey,
 	baseUrl: config.baseUrl,
+	extraHeaders: config.extraHeaders,
 	uploadDirs: config.uploadDirs,
 	writesEnabled: config.writesEnabled,
 	writeAllow: config.writeAllow,
