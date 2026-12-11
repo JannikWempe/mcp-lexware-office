@@ -1,7 +1,7 @@
 {
   "name": "mcp-lexware-office",
   "description": "MCP server to interact with Lexware Office",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "license": "MIT",
   "author": "Jannik Wempe <jannik@wempe.dev>",
   "contributors": [

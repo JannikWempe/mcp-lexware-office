@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.1.0](https://github.com/JannikWempe/mcp-lexware-office/compare/v4.0.0...v4.1.0) (2026-12-11)
+
+
+### Features
+
+* LEXWARE_OFFICE_EXTRA_HEADERS sends extra headers with every API request ([1c7e710](https://github.com/JannikWempe/mcp-lexware-office/commit/1c7e7102802a1ccf29b6570c640d706a35143007))
+* LEXWARE_OFFICE_EXTRA_HEADERS sends extra headers with every API request ([e570e33](https://github.com/JannikWempe/mcp-lexware-office/commit/e570e33d548ead3eb106cfbca39e5b549befb992))
+
 ## [4.0.0](https://github.com/JannikWempe/mcp-lexware-office/compare/v3.1.0...v4.0.0) (2026-11-06)
 
 
