@@ -39,6 +39,7 @@ test('API key and base URL are passed through, undefined when unset', () => {
 	assert.deepEqual(loadConfig({ LEXWARE_OFFICE_API_KEY: 'key', LEXWARE_OFFICE_API_BASE_URL: 'https://example.test' }), {
 		apiKey: 'key',
 		baseUrl: 'https://example.test',
+		extraHeaders: undefined,
 		accountLabel: undefined,
 		uploadDirs: [],
 		writesEnabled: false,
@@ -57,6 +58,45 @@ test('an empty base URL falls back to the default, an invalid one fails at start
 	assert.equal(loadConfig({ LEXWARE_OFFICE_API_BASE_URL: ' https://proxy.test/lexware/ ' }).baseUrl, 'https://proxy.test/lexware/');
 	for (const value of ['api.lexware.io', 'ftp://example.test']) {
 		assert.throws(() => loadConfig({ LEXWARE_OFFICE_API_BASE_URL: value }), /LEXWARE_OFFICE_API_BASE_URL .* is not an http\(s\) URL/, value);
+	}
+});
+
+test('EXTRA_HEADERS is parsed from a JSON object, undefined when unset or empty', () => {
+	for (const value of [undefined, '', '  ', '{}']) {
+		assert.equal(loadConfig({ LEXWARE_OFFICE_EXTRA_HEADERS: value }).extraHeaders, undefined, JSON.stringify(value));
+	}
+	assert.deepEqual(loadConfig({ LEXWARE_OFFICE_EXTRA_HEADERS: ' {"X-Proxy-Route": "lexware-a", "x-tenant": "", "X-Note": "Grüße a\\tb"} ' }).extraHeaders, {
+		'X-Proxy-Route': 'lexware-a',
+		'x-tenant': '',
+		'X-Note': 'Grüße a\tb',
+	});
+});
+
+test('an invalid EXTRA_HEADERS fails at startup without echoing values', () => {
+	const cases: Array<[string, RegExp]> = [
+		['X-Proxy-Route: a', /is not valid JSON/],
+		['["X-Proxy-Route", "a"]', /is not a JSON object/],
+		['"X-Proxy-Route"', /is not a JSON object/],
+		['null', /is not a JSON object/],
+		['{"X-Ok": "a", "Authorization: Bearer secret-value": "a"}', /entry 2 has an invalid header name/],
+		['{"": "a"}', /entry 1 has an invalid header name/],
+		['{"__proto__": "a"}', /entry 1 has an invalid header name/],
+		['{"X-Count": 1}', /value for "x-count" is not a string/],
+		['{"X-Proxy-Route": "a", "x-proxy-route": "b"}', /sets "x-proxy-route" more than once/],
+	];
+	for (const value of ['a\r\nX-Injected: secret-value', 'secret-value\u0001', 'secret-value\u0000', 'secret-value €', ' secret-value', 'secret-value\t']) {
+		cases.push([JSON.stringify({ 'X-Proxy-Route': value }), /value for "x-proxy-route" has surrounding whitespace or a character not allowed/]);
+	}
+	for (const header of ['Authorization', 'accept', 'Content-Type', 'User-Agent', 'Host', 'content-length', 'Connection', 'Transfer-Encoding', 'Keep-Alive', 'Upgrade', 'Expect', 'TE', 'Trailer', 'Proxy-Connection']) {
+		cases.push([JSON.stringify({ [header]: 'secret-value' }), new RegExp(`must not set "${header.toLowerCase()}"`)]);
+	}
+	for (const [value, expected] of cases) {
+		assert.throws(() => loadConfig({ LEXWARE_OFFICE_EXTRA_HEADERS: value }), (error: Error) => {
+			assert.match(error.message, /^LEXWARE_OFFICE_EXTRA_HEADERS /);
+			assert.match(error.message, expected);
+			assert.doesNotMatch(error.message, /secret-value/);
+			return true;
+		}, value);
 	}
 });
 

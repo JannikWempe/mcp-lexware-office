@@ -278,6 +278,37 @@ test('server exits at startup with a readable error for an invalid LEXWARE_OFFIC
 	assert.doesNotMatch(result.stderr, /\n\s+at /);
 });
 
+test('LEXWARE_OFFICE_EXTRA_HEADERS reaches the API on every request', async () => {
+	const received: Array<string | undefined> = [];
+	const lexware = await startFakeLexware((req, res) => {
+		received.push(req.headers['x-proxy-route'] as string | undefined);
+		res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
+	});
+	const mcp = await startMcp(lexware.baseUrl, { LEXWARE_OFFICE_EXTRA_HEADERS: '{"X-Proxy-Route": "lexware-a"}' });
+	try {
+		const { result } = await callExecute(mcp, 'async () => (await lexware.request({ path: "/v1/countries" })).status').response;
+
+		assert.equal(result?.structuredContent?.result, 200);
+		assert.ok(received.length > 0);
+		assert.ok(received.every((value) => value === 'lexware-a'), JSON.stringify(received));
+	} finally {
+		mcp.close();
+		lexware.close();
+	}
+});
+
+test('server exits at startup with a readable error for an invalid LEXWARE_OFFICE_EXTRA_HEADERS', () => {
+	const result = spawnSync(process.execPath, [serverEntry], {
+		env: { ...process.env, LEXWARE_OFFICE_EXTRA_HEADERS: '{"Authorization": "Bearer secret-value"}' },
+		input: '',
+		encoding: 'utf8',
+	});
+
+	assert.equal(result.status, 1);
+	assert.match(result.stderr, /^Lexware Office MCP server: LEXWARE_OFFICE_EXTRA_HEADERS must not set "authorization"/);
+	assert.doesNotMatch(result.stderr, /secret-value/);
+});
+
 test('execute reports per-attempt requests on success', async () => {
 	const lexware = await startFakeLexware((_req, res) => {
 		res.writeHead(200, { 'content-type': 'application/json' }).end('[]');

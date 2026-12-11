@@ -252,6 +252,20 @@ Requests go to `https://api.lexware.io`. To route them through a proxy, set `LEX
 }
 ```
 
+### Extra request headers
+
+Some proxies or gateways need their own header on each request, e.g. to pick a route or a stored credential. Set `LEXWARE_OFFICE_EXTRA_HEADERS` to a JSON object of header names and string values; the server sends them with every API request:
+
+```json
+{
+  "LEXWARE_OFFICE_EXTRA_HEADERS": "{\"X-Proxy-Route\": \"firma-a\"}"
+}
+```
+
+The server's own headers (`Authorization`, `Accept`, `Content-Type`, `User-Agent`) and headers that fetch controls (`Host`, `Content-Length`, `Connection`, `Transfer-Encoding`, …) can't be set this way. An empty value or `{}` sends no extra headers. Invalid JSON, an invalid header name or value, a name repeated in a different case, or a reserved header stops the server at startup.
+
+The model never sees these headers. They go to every host the request reaches: the proxy, the Lexware API unless the proxy strips them, and a redirect target. Keep the API key in `LEXWARE_OFFICE_API_KEY`.
+
 ## Docker
 
 Build the image:

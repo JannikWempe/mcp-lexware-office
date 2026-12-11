@@ -44,6 +44,8 @@ export interface LexwareRequestInput {
 export interface LexwareClientOptions {
 	apiKey?: string;
 	baseUrl?: string;
+	// Sent with every request. The client's own headers (Authorization, Accept, User-Agent, Content-Type) win on a clash.
+	extraHeaders?: Record<string, string>;
 	userAgent?: string;
 	fetchImpl?: typeof fetch;
 	maxResponseChars?: number;
@@ -203,6 +205,10 @@ const RETRY_JITTER_MS = 1_000;
 // Response headers worth the model's context; the rest (AWS gateway ids, security policies)
 // cost ~1.5 KB per returned response.
 const RESPONSE_HEADER_ALLOWLIST = new Set(['content-type', 'content-length', 'content-disposition', 'location', 'retry-after', 'x-request-id']);
+// Request headers the client sets itself (lowercase); extra headers can't override them.
+export const CLIENT_HEADERS: ReadonlySet<string> = new Set(['accept', 'authorization', 'content-type', 'user-agent']);
+// Shorter extra header values are routing hints rather than secrets; redacting them would garble error messages.
+const MIN_REDACTED_HEADER_VALUE_LENGTH = 8;
 const isAllowedResponseHeader = (name: string) => RESPONSE_HEADER_ALLOWLIST.has(name) || name.startsWith('x-ratelimit-');
 
 /**
@@ -215,6 +221,7 @@ export class LexwareApiClient {
 	private readonly writeAllow?: WriteAllowRule[];
 	private readonly apiKey?: string;
 	private readonly baseUrl: string;
+	private readonly extraHeaders: Record<string, string>;
 	private readonly userAgent: string;
 	private readonly fetchImpl: typeof fetch;
 	private readonly maxResponseChars: number;
@@ -232,6 +239,7 @@ export class LexwareApiClient {
 		this.writePolicy = describeWritePolicy(this.writesEnabled, this.writeAllow);
 		this.apiKey = options.apiKey;
 		this.baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
+		this.extraHeaders = { ...options.extraHeaders };
 		this.userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
 		this.fetchImpl = options.fetchImpl ?? fetch;
 		this.maxResponseChars = options.maxResponseChars ?? DEFAULT_MAX_RESPONSE_CHARS;
@@ -240,6 +248,13 @@ export class LexwareApiClient {
 		this.maxRetryAfterMs = options.maxRetryAfterMs ?? DEFAULT_MAX_RETRY_AFTER_MS;
 		this.uploadDirs = options.uploadDirs ?? [];
 		this.responseCache = options.responseCache;
+	}
+
+	// The API key and extra header values that could be credentials, for redaction from error messages.
+	private secrets(apiKey: string): string[] {
+		// Longest first, so a secret containing another is redacted whole.
+		return [apiKey, ...Object.values(this.extraHeaders).filter((value) => value.length >= MIN_REDACTED_HEADER_VALUE_LENGTH)]
+			.sort((a, b) => b.length - a.length);
 	}
 
 	get hasApiKey(): boolean {
@@ -320,7 +335,7 @@ export class LexwareApiClient {
 			response = await this.send(normalized, apiKey, options, delayMs, progress);
 		} catch (error) {
 			// send() throws controlled messages; sanitize anyway so the log can never leak secrets.
-			log({ error: sanitizeFetchErrorMessage(error, apiKey) });
+			log({ error: sanitizeFetchErrorMessage(error, this.secrets(apiKey)) });
 			throw error;
 		} finally {
 			// Any write that reached fetch may have changed data, whatever its outcome.
@@ -381,6 +396,7 @@ export class LexwareApiClient {
 		};
 		try {
 			const headers: Record<string, string> = {
+				...withoutClientHeaders(this.extraHeaders),
 				'User-Agent': this.userAgent,
 				Accept: normalized.accept,
 				Authorization: `Bearer ${apiKey}`,
@@ -403,14 +419,14 @@ export class LexwareApiClient {
 					signal: fetchSignal,
 				});
 			} catch (error) {
-				throw abortedError(error) ?? new Error(`Lexware API network error for ${normalized.method} ${normalized.path}: ${sanitizeFetchErrorMessage(error, apiKey)}`);
+				throw abortedError(error) ?? new Error(`Lexware API network error for ${normalized.method} ${normalized.path}: ${sanitizeFetchErrorMessage(error, this.secrets(apiKey))}`);
 			}
 
 			let parsed: LexwareResponse;
 			try {
 				parsed = await parseResponse(response, normalized, this.maxResponseChars);
 			} catch (error) {
-				throw abortedError(error) ?? new Error(`Lexware API response read error for ${normalized.method} ${normalized.path}: ${sanitizeFetchErrorMessage(error, apiKey)}`);
+				throw abortedError(error) ?? new Error(`Lexware API response read error for ${normalized.method} ${normalized.path}: ${sanitizeFetchErrorMessage(error, this.secrets(apiKey))}`);
 			}
 			return sent !== undefined ? { ...parsed, sent } : parsed;
 		} finally {
@@ -999,11 +1015,15 @@ function isAbortError(error: unknown): boolean {
 	return error instanceof Error && error.name === 'AbortError';
 }
 
-function sanitizeFetchErrorMessage(error: unknown, apiKey: string): string {
+// Drops extra headers the client sets itself, case-insensitively, so they can't add a second value.
+function withoutClientHeaders(headers: Record<string, string>): Record<string, string> {
+	return Object.fromEntries(Object.entries(headers).filter(([name]) => !CLIENT_HEADERS.has(name.toLowerCase())));
+}
+
+function sanitizeFetchErrorMessage(error: unknown, secrets: string[]): string {
 	const rawMessage = error instanceof Error ? error.message : String(error);
 	const message = rawMessage.length > 0 ? rawMessage : 'unknown error';
-	return message
-		.replaceAll(apiKey, '[redacted]')
+	return secrets.reduce((text, secret) => text.replaceAll(secret, '[redacted]'), message)
 		.replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]')
 		.replace(/https?:\/\/[^\s)]+/gi, '[url omitted]');
 }
