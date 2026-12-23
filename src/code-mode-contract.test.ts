@@ -129,7 +129,7 @@ test('a voucher PUT without a files array is never sent, with or without an allo
 test('the voucher files guard also covers paths a server might normalize to /v1/vouchers/{id}', async () => {
 	const { client, calls } = writableClientWithCalls(async () => responseFor(200, '{}', { 'content-type': 'application/json' }));
 
-	for (const path of ['/v1/vouchers/abc/', '/v1/%76ouchers/abc', '/v1//vouchers/abc', '/v1/Vouchers/abc', '/v1/vouchers/abc;x=1', '/v1/vouchers%2Fabc']) {
+	for (const path of ['/v1/vouchers/abc/', '/v1/%76ouchers/abc', '/v1//vouchers/abc', '/v1/Vouchers/abc', '/v1/vouchers/abc;x=1', '/v1/vouchers/abc;x=a%2Fb', '/v1/vouchers%2Fabc', '/v1/vouchers%5Cabc']) {
 		await assert.rejects(() => client.request({ method: 'PUT', path, body: { version: 1 } }), /files array/, path);
 	}
 	assert.equal(calls.length, 0);

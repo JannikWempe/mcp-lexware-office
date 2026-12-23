@@ -668,15 +668,15 @@ export function createLexwareSdk(requestJson: (payload: string) => Promise<strin
 				+ (exactCandidates.length > 0 ? ' The exact number matched voucher(s) ' + exactCandidates.map(({ row }) => String(rowId(row))).join(', ') + '.' : ''));
 		}
 		const otherRows = totalPages > 1 ? await paginate({ path, query: { ...windowQuery, page: 1 } }, { maxPages: totalPages - 1 }) : [];
-		// Exact hits can lie outside the window, and pages overlap when vouchers change in between: keep each id once.
+		// Exact hits can lie outside the window, and pages overlap when vouchers change in between: keep the best-ranked row per id.
 		const seenIds = new Set<unknown>();
-		return rank([...firstPage.content, ...otherRows, ...exactCandidates.map(({ row }) => row)].filter((row) => {
+		return rank([...firstPage.content, ...otherRows, ...exactCandidates.map(({ row }) => row)]).filter(({ row }) => {
 			const id = rowId(row);
 			if (id === undefined) return true;
 			if (seenIds.has(id)) return false;
 			seenIds.add(id);
 			return true;
-		}));
+		});
 	};
 	return Object.freeze({
 		request,

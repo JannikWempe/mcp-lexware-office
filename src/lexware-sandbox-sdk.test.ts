@@ -795,6 +795,17 @@ test('lexware.findVouchers lists a voucher once when window pages overlap', asyn
 	assert.deepEqual(candidates.map(({ row }) => (row as { id: string }).id), ['real', 'other']);
 });
 
+test('lexware.findVouchers keeps the best match when overlapping pages hold two versions of a voucher', async () => {
+	const { sdk } = sdkWith((input) => okResponse({
+		content: [{ id: 'real', ...(input.query.page === 0 ? { voucherStatus: 'unchecked' } : { voucherStatus: 'open', totalAmount: 99 }) }],
+		totalPages: 2,
+	}));
+
+	const candidates = await sdk.findVouchers({ amount: 99, dateFrom: '2026-01-01', dateTo: '2026-01-31' });
+
+	assert.deepEqual(candidates.map(({ row, matched }) => [(row as { voucherStatus: string }).voucherStatus, matched]), [['open', ['amount']]]);
+});
+
 test('lexware.findVouchers returns conflicting exact hits without a window, and names them when the window is too large', async () => {
 	const { sdk, inputs } = sdkWith((input) => okResponse({ content: [otherSupplier], totalPages: input.query.voucherNumber !== undefined ? 1 : 9, last: false }));
 

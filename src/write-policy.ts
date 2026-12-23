@@ -124,8 +124,8 @@ function voucherStatusFinalizing(mode: 'whenSet' | 'unlessUnchecked', request: W
 	return mode === 'unlessUnchecked' && body.voucherStatus === undefined ? 'no voucherStatus' : undefined;
 }
 
-// Whether an upstream server could route the path to /v1/vouchers/{id}: also with percent-encoding, repeated or
-// trailing slashes, ';' parameters or another case, which don't match the catalog template.
+// Whether an upstream server could route the path to /v1/vouchers/{id}: also with percent-encoding, repeated,
+// trailing or back slashes, ';' parameters or another case, which don't match the catalog template.
 function mayBeVoucherPath(path: string): boolean {
 	let decoded = path;
 	try {
@@ -133,13 +133,14 @@ function mayBeVoucherPath(path: string): boolean {
 	} catch {
 		// Malformed encoding: check the path as it is.
 	}
-	return /^\/v1\/vouchers\/[^/]+$/i.test(decoded.replace(/;[^/]*/g, '').replace(/\/{2,}/g, '/').replace(/\/$/, ''));
+	return /^\/v1\/vouchers\/[^/]+$/i.test(decoded.replace(/;[^/]*/g, '').replace(/[\\/]+/g, '/').replace(/\/$/, ''));
 }
 
 // Returns why this write is unsafe under any policy, or undefined. Lexware permanently deletes the files a voucher
 // PUT leaves out, so files must be sent explicitly; a body that cannot be read fails closed.
 export function voucherFilesViolation(request: WriteRequest): string | undefined {
-	if (request.method !== 'PUT' || !mayBeVoucherPath(request.path)) return undefined;
+	const isVoucherPut = request.operationId === 'updateVoucher' || (request.method === 'PUT' && mayBeVoucherPath(request.path));
+	if (!isVoucherPut) return undefined;
 	const isEncodedTwice = typeof request.body === 'string' && request.rawBody !== true;
 	if (!isEncodedTwice && Array.isArray(jsonObjectBody(request)?.files)) return undefined;
 	return `${request.method} ${request.path} is blocked: the body is not a JSON object with a files array, so Lexware would permanently delete every file attached to the voucher. Use lexware.updateVoucher(id, patch), which keeps them, or send the complete current files array from GET ${request.path} (files: [] only if the voucher has none or all should be deleted).`;
