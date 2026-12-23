@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.1.1](https://github.com/JannikWempe/mcp-lexware-office/compare/v4.1.0...v4.1.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* address review — dry runs report every block reason, dry-run and files wording ([f6fa714](https://github.com/JannikWempe/mcp-lexware-office/commit/f6fa714fe09a137f20b89b9ffb820d554462b9e9))
+* address review — files guard also checks the matched operation, findVouchers keeps the best-ranked version of a voucher ([977c6a0](https://github.com/JannikWempe/mcp-lexware-office/commit/977c6a0de14d538085d8448f4b1758b687d961ff))
+* address review — findVouchers always scans a given window, files guard covers path variants and double-encoded bodies, sumVouchers skips undefined amounts ([1f73b18](https://github.com/JannikWempe/mcp-lexware-office/commit/1f73b1897fe1d0ee3e92b0a30c696eabe4a206cc))
+* guard voucher files, find hidden duplicates, sum unchecked expenses, shorten the execute description ([852e264](https://github.com/JannikWempe/mcp-lexware-office/commit/852e2643c2e00f254eb969ffb368b07296a1f3aa))
+* reject voucher PUTs without files, find duplicates behind another supplier's number, sum expenses with unchecked vouchers, keep the execute description under 4,096 characters ([bb9d329](https://github.com/JannikWempe/mcp-lexware-office/commit/bb9d329b7bb324b51508fe4e5bd2859492718134))
+
 ## [4.1.0](https://github.com/JannikWempe/mcp-lexware-office/compare/v4.0.0...v4.1.0) (2026-12-11)
 
 
