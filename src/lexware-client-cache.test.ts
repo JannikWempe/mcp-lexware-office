@@ -167,7 +167,7 @@ test('a GET in flight while a write is sent is not stored', async () => {
 	});
 	const staleGet = client.request({ path: '/v1/posting-categories' });
 	await new Promise((resolve) => setImmediate(resolve));
-	await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: {} });
+	await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { files: [] } });
 	releaseGet();
 	await staleGet;
 	await client.request({ path: '/v1/posting-categories' });

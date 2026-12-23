@@ -95,7 +95,7 @@ test('with a write allowlist, only listed writes are sent; reads are unaffected'
 		writeAllow: parseWriteAllow('PUT /v1/vouchers/{id}, POST /v1/invoices'),
 	});
 
-	assert.equal((await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: {} })).status, 200);
+	assert.equal((await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { files: [] } })).status, 200);
 	assert.equal((await client.request({ method: 'POST', path: '/v1/invoices', query: { finalize: false }, body: {} })).status, 200);
 	assert.equal((await client.request({ path: '/v1/contacts' })).status, 200);
 	assert.equal(calls.length, 3);
@@ -106,6 +106,49 @@ test('with a write allowlist, only listed writes are sent; reads are unaffected'
 	await assert.rejects(() => client.request({ method: 'POST', path: '/v1/invoices', query: { finalize: true }, body: {} }), /finalize=true is blocked/);
 	await assert.rejects(() => client.request({ method: 'POST', path: '/v1/invoices?finalize=true', body: {} }), /finalize=true is blocked/);
 	assert.equal(calls.length, 3);
+});
+
+test('a voucher PUT without a files array is never sent, with or without an allowlist', async () => {
+	for (const options of [{}, { writeAllow: parseWriteAllow('updateVoucher?finalize, updateContact') }]) {
+		const { client, calls } = writableClientWithCalls(async () => responseFor(200, '{}', { 'content-type': 'application/json' }), options);
+		const put = (extra: object) => client.request({ method: 'PUT', path: '/v1/vouchers/abc', ...extra });
+
+		for (const extra of [{}, { body: { version: 1 } }, { body: { files: null } }, { body: '{"version":1}', rawBody: true }, { bodyBase64: 'e30=' }, { body: '{"files":["f-1"]}' }]) {
+			await assert.rejects(() => put(extra), /is not a JSON object with a files array, so Lexware would permanently delete.*lexware\.updateVoucher/, JSON.stringify(extra));
+		}
+		assert.equal(calls.length, 0);
+
+		await put({ body: { version: 1, files: ['f-1'] } });
+		await put({ body: { version: 1, files: [] } });
+		await put({ body: '{"files":["f-1"]}', rawBody: true, contentType: 'application/json' });
+		await client.request({ method: 'PUT', path: '/v1/contacts/abc', body: { version: 1 } });
+		assert.equal(calls.length, 4);
+	}
+});
+
+test('the voucher files guard also covers paths a server might normalize to /v1/vouchers/{id}', async () => {
+	const { client, calls } = writableClientWithCalls(async () => responseFor(200, '{}', { 'content-type': 'application/json' }));
+
+	for (const path of ['/v1/vouchers/abc/', '/v1/%76ouchers/abc', '/v1//vouchers/abc', '/v1/Vouchers/abc', '/v1/vouchers/abc;x=1', '/v1/vouchers/abc;x=a%2Fb', '/v1/vouchers%2Fabc', '/v1/vouchers%5Cabc']) {
+		await assert.rejects(() => client.request({ method: 'PUT', path, body: { version: 1 } }), /files array/, path);
+	}
+	assert.equal(calls.length, 0);
+
+	await client.request({ method: 'PUT', path: '/v1/vouchers/abc/custom', body: {} });
+	assert.equal(calls.length, 1);
+});
+
+test('a dry run flags a voucher PUT without a files array as blocked', async () => {
+	const { client, calls } = writableClientWithCalls(async () => responseFor(200, '{}'));
+
+	const response = await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { version: 1 } }, { dryRun: true });
+
+	assert.match(response.planned?.blocked ?? '', /is not a JSON object with a files array/);
+
+	const readOnly = clientWithCalls(async () => responseFor(200, '{}'));
+	const blocked = (await readOnly.client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { version: 1 } }, { dryRun: true })).planned?.blocked ?? '';
+	assert.match(blocked, /writes are disabled by default.*is not a JSON object with a files array/);
+	assert.equal(calls.length, 0);
 });
 
 test('writePolicy reports the allowlist, or all when none is set', () => {

@@ -9,7 +9,7 @@ import { lexwareSpec, type HttpMethod, type LexwareOperation } from './lexware-s
 import type { ResponseCache } from './response-cache.js';
 import { truncateText } from './truncate.js';
 import { VERSION } from './version.js';
-import { describeWritePolicy, WRITE_METHODS, type WriteAllowRule, type WritePolicy, writeAllowViolation } from './write-policy.js';
+import { describeWritePolicy, WRITE_METHODS, type WriteAllowRule, type WritePolicy, type WriteRequest, voucherFilesViolation, writeAllowViolation } from './write-policy.js';
 
 export type LexwareExecuteMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -83,7 +83,7 @@ export interface LexwareRequestOptions {
 }
 
 // A write a dry run did not send: what would have gone out, with the hashes of binary payloads.
-// `blocked` is why the write policy would reject it in a real run.
+// `blocked` is why a real run would reject it (write policy, or a voucher PUT without files).
 export interface PlannedWrite {
 	method: LexwareExecuteMethod;
 	path: string;
@@ -255,6 +255,10 @@ export class LexwareApiClient {
 		// Longest first, so a secret containing another is redacted whole.
 		return [apiKey, ...Object.values(this.extraHeaders).filter((value) => value.length >= MIN_REDACTED_HEADER_VALUE_LENGTH)]
 			.sort((a, b) => b.length - a.length);
+	}
+
+	get cacheEnabled(): boolean {
+		return this.responseCache !== undefined;
 	}
 
 	get hasApiKey(): boolean {
@@ -435,12 +439,17 @@ export class LexwareApiClient {
 	}
 
 	private writeBlockedReason(normalized: NormalizedRequest): string | undefined {
+		const request = { ...normalized, operationId: normalized.matched?.operation.operationId };
+		// All reasons, so a dry run on a read-only server also shows a missing files array.
+		const reasons = [this.policyViolation(request), voucherFilesViolation(request)].filter((reason) => reason !== undefined);
+		return reasons.length > 0 ? reasons.join(' ') : undefined;
+	}
+
+	private policyViolation(request: WriteRequest): string | undefined {
 		if (!this.writesEnabled) {
-			return `${normalized.method} ${normalized.path} is blocked: writes are disabled by default. Set LEXWARE_OFFICE_ALLOW_WRITES=true to enable writes (LEXWARE_OFFICE_READ_ONLY=true overrides this).`;
+			return `${request.method} ${request.path} is blocked: writes are disabled by default. Set LEXWARE_OFFICE_ALLOW_WRITES=true to enable writes (LEXWARE_OFFICE_READ_ONLY=true overrides this).`;
 		}
-		return this.writeAllow !== undefined
-			? writeAllowViolation(this.writeAllow, { ...normalized, operationId: normalized.matched?.operation.operationId })
-			: undefined;
+		return this.writeAllow !== undefined ? writeAllowViolation(this.writeAllow, request) : undefined;
 	}
 
 	// Serializes requests through a promise chain. A waiter cancelled mid-wait rejects

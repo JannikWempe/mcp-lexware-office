@@ -158,7 +158,7 @@ test('write answered with 504 has unknown outcome, read does not', async () => {
 	const onSettled = (entry: RequestLogEntry) => entries.push(entry);
 	const client = clientWithFetch(async () => jsonResponse(504, { message: 'Endpoint request timed out' }), true);
 
-	await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: {} }, { onSettled });
+	await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { files: [] } }, { onSettled });
 	await client.request({ path: '/v1/vouchers/abc' }, { onSettled });
 
 	assert.deepEqual(entries.map(withoutDuration), [

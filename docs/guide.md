@@ -68,6 +68,8 @@ async () => find('upload beleg')
 
 `find` and `describe` are available in `execute` too.
 
+`spec.sdk` is the reference for `execute`, by topic: `spec.sdk.lexware` (helper and type declarations), `.state`, `.behavior` (request log, budget, dry runs, writes) and `.examples`. The `execute` tool description only holds the safety rules and a short helper list, because clients such as Claude Code cut long descriptions.
+
 Custom filters over `spec` still work:
 
 ```js
@@ -153,6 +155,7 @@ declare const lexware: {
   requireNumber(row: unknown, fieldPath: string): number;
   requireMoney(row: unknown, fieldPath: string): number;
   sumMoney(rows: unknown[], fieldPath: string): number;
+  sumVouchers(rows: unknown[], fieldPath?: string): { cents: number; counted: number; skipped: unknown[] };
   formatMoney(cents: number, currency?: string): string;
   updateVoucher(id: string, patch: Record<string, unknown>, options?: { expectedVersion?: number; allowFileRemoval?: boolean }): Promise<{ before: unknown; after: unknown; changed: string[]; requested: string[]; notApplied: string[]; sideEffects: string[] }>;
   uploadVoucherFile(input: FileInput & { waitForExtraction?: boolean | { timeoutMs?: number } }): Promise<{ fileId: string; voucherId: string; sent: UploadSent; voucher?: unknown; extraction: 'done' | 'pending' | 'skipped'; warnings?: string[]; waitError?: string }>;
@@ -168,12 +171,14 @@ type UploadSent = { bytes: number; parts: Array<{ name: string; filename?: strin
 
 `lexware.sleep(ms)` waits inside the sandbox, e.g. between polls. One call waits at most 10,000 ms; the 30 s `execute` timeout bounds the total, and cancelling the call ends the wait. `uploadVoucherFile`, `voucherWarnings` and `attachFileToVoucher` are described in [Upload helpers](#upload-helpers-uploadvoucherfile-and-attachfiletovoucher).
 
+`lexware.sumVouchers(rows, fieldPath = 'totalAmount')` sums `/v1/voucherlist` rows like `sumMoney`, but returns `unchecked` vouchers without an amount in `skipped` instead of throwing, e.g. in expense reports. Any other row without the amount still throws. The sum is incomplete when `skipped` is not empty, so report those vouchers.
+
 `lexware.updateVoucher` updates a bookkeeping voucher without the usual `PUT /v1/vouchers/{id}` pitfalls, in 3 requests (`GET`, `PUT`, `GET`) against `maxRequests`:
 
 - It starts from the current voucher, drops the read-only fields (`id`, `organizationId`, `voucherStatus`, `contactName`, `createdDate`, `updatedDate`) and applies `patch` shallowly: arrays such as `voucherItems` are replaced as a whole. Set `voucherStatus: 'open'` in `patch` to finalize an `unchecked` voucher; with an allowlist, that needs a `?finalize` entry (see [Write allowlist](#write-allowlist)).
 - `useCollectiveContact: true` in `patch` also drops `contactId`; a `contactId` in `patch` without `useCollectiveContact` drops a current `useCollectiveContact`.
 - It sends the current `version`; `patch.version` is rejected. With `expectedVersion` set, a voucher at a different version throws without writing.
-- Lexware permanently deletes files left out of a PUT. The helper keeps `files` and throws without writing if the merged `files` would drop a current file id, unless `allowFileRemoval: true`.
+- Lexware permanently deletes files left out of a PUT. The helper keeps `files` and throws without writing if the merged `files` would drop a current file id, unless `allowFileRemoval: true`. A hand-built `PUT /v1/vouchers/{id}` through `lexware.request` is rejected before sending if its body isn't a JSON object with a `files` array; an explicit `files: []` is sent and deletes all attached files.
 - A non-OK PUT throws with the normalized Lexware `issues`. If the re-read after a successful PUT fails (e.g. `maxRequests` is used up), the error says the PUT went through; don't repeat it. After a successful PUT it re-reads the voucher, throws if a kept file is gone, and returns `before`, `after` and these key lists:
   - `changed`: top-level keys that differ between `before` and `after` (ignoring `version` and `updatedDate`).
   - `requested`: `patch` keys that differ from `before`.
@@ -189,8 +194,8 @@ async () => {
 
 `lexware.findVouchers` checks whether a document is already in Lexware before you upload it. The `voucherNumber` filter of `GET /v1/voucherlist` matches exactly, so differently formatted numbers slip through; the helper also finds those:
 
-- It first queries the exact `voucherNumber` (1 request). If that finds no candidate, it pages `/v1/voucherlist` within `dateFrom`..`dateTo` (`voucherDateFrom`/`voucherDateTo`, `yyyy-MM-dd`) and scores the rows locally: 1 + pages requests against `maxRequests`. A window with more than `maxPages` pages (default 4, i.e. 1,000 vouchers) throws after its first page instead of checking only part of it: narrow the window, or raise `maxPages` and `maxRequests`.
-- `voucherNumber` is optional: `contactName` and/or `amount` alone work when `dateFrom` and `dateTo` are given. Without a `voucherNumber` the window is required (otherwise it throws before any request); with a `voucherNumber` but no window, an exact-number miss throws instead of scanning.
+- It first queries the exact `voucherNumber` (1 request). With `dateFrom` and `dateTo` it then always pages `/v1/voucherlist` within `dateFrom`..`dateTo` (`voucherDateFrom`/`voucherDateTo`, `yyyy-MM-dd`), because an exact hit can belong to another supplier, adds exact hits outside the window, and scores the rows locally: 1 + pages requests against `maxRequests`. A window with more than `maxPages` pages (default 4, i.e. 1,000 vouchers) throws after its first page instead of checking only part of it: narrow the window, or raise `maxPages` and `maxRequests`.
+- `voucherNumber` is optional: `contactName` and/or `amount` alone work when `dateFrom` and `dateTo` are given. Without a `voucherNumber` the window is required (otherwise it throws before any request); with a `voucherNumber` but no window, an exact-number miss throws instead of scanning, and exact hits are returned without looking for differently formatted numbers.
 - Lexware may store a different `voucherNumber` than the document shows (observed: a payment reference instead of the booking code), so pass `amount`, `contactName` and a window too.
 - `voucherNumber` is compared ignoring case, spaces, dashes, dots and the leading zeros of the first digit group (`123 456 7890` = `1234567890`, `RE-0042` = `RE-42`). `contactName` is a case-insensitive substring or `RegExp`, `amount` matches `totalAmount` within ±0.01, and rows in another `currency` are dropped.
 - Voucherlist rows of `unchecked` vouchers can lack `totalAmount`; amount matching skips those rows instead of failing.
@@ -492,6 +497,7 @@ Important behavior:
 
 - Default read-only mirrors how Cloudflare's OAuth scope template defaults to read-only; Lexware API keys have no equivalent OAuth scopes, so the MCP server provides the safety boundary.
 - Writes should only be enabled when the user explicitly needs a write operation.
+- Even with writes enabled, a `PUT /v1/vouchers/{id}` whose body has no `files` array is rejected, because Lexware would permanently delete the attached files.
 - The API key remains in the host process and is never exposed to sandboxed code.
 
 ### Write allowlist

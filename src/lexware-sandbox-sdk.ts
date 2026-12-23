@@ -4,7 +4,7 @@ import { DEFAULT_STATE_LIMITS, type SandboxState } from './sandbox-state.js';
 
 // The guest-facing `lexware` and `state` objects of the execute sandbox: their implementations
 // (createLexwareSdk, createStateSdk, serialized into the guest prelude), the host bindings they call,
-// and the declarations the execute tool description shows to the model. Tests guard drift.
+// and the declarations the model reads in spec.sdk (see sdk-docs.ts). Tests guard drift.
 
 // Globals the executor installs; the guest SDK sends JSON-encoded LexwareRequestInput through the
 // first, and a delay in milliseconds through the second.
@@ -232,6 +232,20 @@ export function createLexwareSdk(requestJson: (payload: string) => Promise<strin
 			throw new Error('lexware.sumMoney expects an array of rows');
 		}
 		return rows.reduce((sum: number, row) => sum + requireMoney(row, fieldPath), 0);
+	};
+	// sumMoney for voucherlist rows: unchecked vouchers can lack an amount, so those are returned in `skipped` instead of
+	// failing the sum. A row in any other status without the field still throws, since that means a wrong field or endpoint.
+	const sumVouchers = (rows: unknown[], fieldPath = 'totalAmount'): { cents: number; counted: number; skipped: unknown[] } => {
+		if (!Array.isArray(rows)) {
+			throw new Error('lexware.sumVouchers expects an array of rows');
+		}
+		const isSkipped = (row: unknown) => {
+			if (!isObjectLike(row) || row.voucherStatus !== 'unchecked') return false;
+			const amount = getPathValue(row, fieldPath);
+			return !amount.found || amount.value === null || amount.value === undefined;
+		};
+		const skipped = rows.filter(isSkipped);
+		return { cents: sumMoney(rows.filter((row) => !isSkipped(row)), fieldPath), counted: rows.length - skipped.length, skipped };
 	};
 	const formatMoney = (cents: number, currency = 'EUR'): string => {
 		const numericCents = Number(cents);
@@ -543,8 +557,9 @@ export function createLexwareSdk(requestJson: (payload: string) => Promise<strin
 		? value.toLowerCase().replace(/[\s.\-–—]/g, '').replace(/^([a-z]*)0+(?=\d)/, '$1')
 		: '';
 	const allowedCriteria = ['voucherNumber', 'contactName', 'amount', 'currency', 'dateFrom', 'dateTo', 'voucherType', 'voucherStatus'];
-	// Duplicate check before an upload: an exact voucherNumber query (1 request); if that finds nothing, pages /v1/voucherlist
-	// within dateFrom..dateTo (1 + pages requests) and ranks the rows locally. Returns candidates; never decides a duplicate.
+	// Duplicate check before an upload: an exact voucherNumber query (1 request), then with dateFrom..dateTo always all
+	// /v1/voucherlist pages in that window (1 request each), ranked locally. An exact hit never ends the search: another
+	// supplier can use the same number. Returns candidates; never decides a duplicate.
 	const findVouchers = async (
 		criteria: { voucherNumber?: string; contactName?: string | RegExp; amount?: number; currency?: string; dateFrom?: string; dateTo?: string; voucherType?: string; voucherStatus?: string },
 		options: { maxPages?: number } = {},
@@ -631,13 +646,13 @@ export function createLexwareSdk(requestJson: (payload: string) => Promise<strin
 			// A date match alone is no candidate.
 			.filter((candidate) => candidate.score > 1)
 			.sort((a, b) => b.score - a.score);
+		const rowId = (row: unknown) => (isObjectLike(row) ? row.id : undefined);
 		const path = '/v1/voucherlist';
+		let exactCandidates: ReturnType<typeof rank> = [];
 		if (voucherNumber !== undefined) {
-			const exactCandidates = rank(await paginate({ path, query: { ...baseQuery, voucherNumber: voucherNumber.trim() } }, { maxPages: 1 }));
-			if (exactCandidates.length > 0) {
-				return exactCandidates;
-			}
+			exactCandidates = rank(await paginate({ path, query: { ...baseQuery, voucherNumber: voucherNumber.trim() } }, { maxPages: 1 }));
 			if (!hasWindow) {
+				if (exactCandidates.length > 0) return exactCandidates;
 				throw new Error('lexware.findVouchers: no candidate has the exact number ' + JSON.stringify(voucherNumber) + '. Pass criteria.dateFrom and dateTo to also search differently formatted numbers in that voucherDate window.');
 			}
 		}
@@ -649,10 +664,19 @@ export function createLexwareSdk(requestJson: (payload: string) => Promise<strin
 		}
 		const totalPages = typeof firstPage.totalPages === 'number' ? firstPage.totalPages : firstPage.last === true ? 1 : maxPages + 1;
 		if (totalPages > maxPages) {
-			throw new Error('lexware.findVouchers: the voucherDate window ' + dateFrom + '..' + dateTo + ' has ' + (typeof firstPage.totalPages === 'number' ? totalPages : 'more than ' + maxPages) + ' voucherlist pages, more than options.maxPages=' + maxPages + '. Narrow the window, or raise options.maxPages and the execute maxRequests (1 + pages requests).');
+			throw new Error('lexware.findVouchers: the voucherDate window ' + dateFrom + '..' + dateTo + ' has ' + (typeof firstPage.totalPages === 'number' ? totalPages : 'more than ' + maxPages) + ' voucherlist pages, more than options.maxPages=' + maxPages + '. Narrow the window, or raise options.maxPages and the execute maxRequests (1 + pages requests).'
+				+ (exactCandidates.length > 0 ? ' The exact number matched voucher(s) ' + exactCandidates.map(({ row }) => String(rowId(row))).join(', ') + '.' : ''));
 		}
 		const otherRows = totalPages > 1 ? await paginate({ path, query: { ...windowQuery, page: 1 } }, { maxPages: totalPages - 1 }) : [];
-		return rank([...firstPage.content, ...otherRows]);
+		// Exact hits can lie outside the window, and pages overlap when vouchers change in between: keep the best-ranked row per id.
+		const seenIds = new Set<unknown>();
+		return rank([...firstPage.content, ...otherRows, ...exactCandidates.map(({ row }) => row)]).filter(({ row }) => {
+			const id = rowId(row);
+			if (id === undefined) return true;
+			if (seenIds.has(id)) return false;
+			seenIds.add(id);
+			return true;
+		});
 	};
 	return Object.freeze({
 		request,
@@ -661,6 +685,7 @@ export function createLexwareSdk(requestJson: (payload: string) => Promise<strin
 		requireNumber,
 		requireMoney,
 		sumMoney,
+		sumVouchers,
 		formatMoney,
 		updateVoucher,
 		uploadVoucherFile,
@@ -671,7 +696,7 @@ export function createLexwareSdk(requestJson: (payload: string) => Promise<strin
 	});
 }
 
-// Shown to the model in the execute tool description; keep in sync with createLexwareSdk
+// Shown to the model as spec.sdk.lexware; keep in sync with createLexwareSdk
 // and the client's LexwareRequestInput / MultipartPart / LexwareResponse.
 export const lexwareSdkDeclaration = `declare const lexware: {
   request<T = unknown>(input: LexwareRequest): Promise<LexwareResponse<T>>;
@@ -680,6 +705,9 @@ export const lexwareSdkDeclaration = `declare const lexware: {
   requireNumber(row: unknown, fieldPath: string): number;
   requireMoney(row: unknown, fieldPath: string): number;
   sumMoney(rows: unknown[], fieldPath: string): number;
+  // For voucherlist rows (fieldPath default totalAmount): like sumMoney, but unchecked vouchers without the amount go to skipped
+  // instead of throwing. The sum is incomplete if skipped is not empty: always report those vouchers.
+  sumVouchers(rows: unknown[], fieldPath?: string): { cents: number; counted: number; skipped: unknown[] };
   formatMoney(cents: number, currency?: string): string;
   // GET, shallow-merge patch (read-only fields dropped, files and version kept), PUT, GET to verify: 3 requests. Throws
   // without writing on an expectedVersion mismatch or if files would lose an id (unless allowFileRemoval). Details: spec PUT /v1/vouchers/{id} notes.
@@ -699,9 +727,9 @@ export const lexwareSdkDeclaration = `declare const lexware: {
   // gets one warning that recognition is still running. Not exhaustive: still compare with the document.
   voucherWarnings(voucher: unknown): string[];
   sleep(ms: number): Promise<void>; // 0-${MAX_SLEEP_MS} ms per call; the 30 s execute timeout bounds the total
-  // Duplicate check before uploads. A voucherNumber is queried exactly first (1 request). Without voucherNumber (contactName and/or amount
-  // suffice), or if the exact query finds nothing, it pages /v1/voucherlist in dateFrom..dateTo, which is then required (else throws):
-  // 1 + pages requests; throws if the window has more than maxPages (default 4) pages. Ranks rows by voucherNumber ignoring
+  // Duplicate check before uploads. A voucherNumber is queried exactly (1 request). With dateFrom and dateTo it also pages
+  // /v1/voucherlist in that window (1 request per page), so pass them: without a window it returns only exact hits, which can be
+  // another supplier's, and throws if there are none. Without voucherNumber (contactName and/or amount suffice) the window is required; throws if the window has more than maxPages (default 4) pages. Ranks rows by voucherNumber ignoring
   // case/spaces/dashes/dots/leading zeros (8), totalAmount ±0.01 (4), contactName (2), date (1). Never decides; check the candidates.
   findVouchers(criteria: { voucherNumber?: string; contactName?: string | RegExp; amount?: number; currency?: string; dateFrom?: string; dateTo?: string; voucherType?: string; voucherStatus?: string }, options?: { maxPages?: number }): Promise<Array<{ row: unknown; score: number; matched: string[] }>>;
 };
@@ -772,10 +800,10 @@ type PlannedWrite = {
   bytes?: number; // bodyBase64: decoded size
   sha256?: string;
   multipart?: Array<{ name: string; value?: string; filename?: string; contentType?: string; bytes?: number; sha256?: string }>; // file parts with the bytes and SHA-256 that would be uploaded
-  blocked?: string; // why the write policy would reject this write in a real run
+  blocked?: string; // why a real run would reject this write
 };`;
 
-// Shown to the model in the execute tool description; keep in sync with createStateSdk and DEFAULT_STATE_LIMITS.
+// Shown to the model as spec.sdk.state; keep in sync with createStateSdk and DEFAULT_STATE_LIMITS.
 export const stateDeclaration = `// Survives across execute calls of this server process, e.g. for an id list, a cursor and partial totals of a fan-out
 // split over several calls. Values are stored as JSON (as JSON.stringify would); get returns a copy, undefined if missing.
 // Limits: ${DEFAULT_STATE_LIMITS.maxValueBytes / (1024 * 1024)} MB per value, ${DEFAULT_STATE_LIMITS.maxTotalBytes / (1024 * 1024)} MB and ${DEFAULT_STATE_LIMITS.maxKeys} keys in total, keys up to ${DEFAULT_STATE_LIMITS.maxKeyLength} characters; an entry expires
