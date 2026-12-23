@@ -144,6 +144,10 @@ test('a dry run flags a voucher PUT without a files array as blocked', async () 
 	const response = await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { version: 1 } }, { dryRun: true });
 
 	assert.match(response.planned?.blocked ?? '', /is not a JSON object with a files array/);
+
+	const readOnly = clientWithCalls(async () => responseFor(200, '{}'));
+	const blocked = (await readOnly.client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { version: 1 } }, { dryRun: true })).planned?.blocked ?? '';
+	assert.match(blocked, /writes are disabled by default.*is not a JSON object with a files array/);
 	assert.equal(calls.length, 0);
 });
 

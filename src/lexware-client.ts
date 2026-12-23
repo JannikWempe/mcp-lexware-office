@@ -9,7 +9,7 @@ import { lexwareSpec, type HttpMethod, type LexwareOperation } from './lexware-s
 import type { ResponseCache } from './response-cache.js';
 import { truncateText } from './truncate.js';
 import { VERSION } from './version.js';
-import { describeWritePolicy, WRITE_METHODS, type WriteAllowRule, type WritePolicy, voucherFilesViolation, writeAllowViolation } from './write-policy.js';
+import { describeWritePolicy, WRITE_METHODS, type WriteAllowRule, type WritePolicy, type WriteRequest, voucherFilesViolation, writeAllowViolation } from './write-policy.js';
 
 export type LexwareExecuteMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -439,12 +439,17 @@ export class LexwareApiClient {
 	}
 
 	private writeBlockedReason(normalized: NormalizedRequest): string | undefined {
-		if (!this.writesEnabled) {
-			return `${normalized.method} ${normalized.path} is blocked: writes are disabled by default. Set LEXWARE_OFFICE_ALLOW_WRITES=true to enable writes (LEXWARE_OFFICE_READ_ONLY=true overrides this).`;
-		}
 		const request = { ...normalized, operationId: normalized.matched?.operation.operationId };
-		const violation = this.writeAllow !== undefined ? writeAllowViolation(this.writeAllow, request) : undefined;
-		return violation ?? voucherFilesViolation(request);
+		// All reasons, so a dry run on a read-only server also shows a missing files array.
+		const reasons = [this.policyViolation(request), voucherFilesViolation(request)].filter((reason) => reason !== undefined);
+		return reasons.length > 0 ? reasons.join(' ') : undefined;
+	}
+
+	private policyViolation(request: WriteRequest): string | undefined {
+		if (!this.writesEnabled) {
+			return `${request.method} ${request.path} is blocked: writes are disabled by default. Set LEXWARE_OFFICE_ALLOW_WRITES=true to enable writes (LEXWARE_OFFICE_READ_ONLY=true overrides this).`;
+		}
+		return this.writeAllow !== undefined ? writeAllowViolation(this.writeAllow, request) : undefined;
 	}
 
 	// Serializes requests through a promise chain. A waiter cancelled mid-wait rejects

@@ -234,7 +234,7 @@ export function createLexwareSdk(requestJson: (payload: string) => Promise<strin
 		return rows.reduce((sum: number, row) => sum + requireMoney(row, fieldPath), 0);
 	};
 	// sumMoney for voucherlist rows: unchecked vouchers can lack an amount, so those are returned in `skipped` instead of
-	// failing the sum. Any other row without the field still throws, since that means a wrong field or endpoint.
+	// failing the sum. A row in any other status without the field still throws, since that means a wrong field or endpoint.
 	const sumVouchers = (rows: unknown[], fieldPath = 'totalAmount'): { cents: number; counted: number; skipped: unknown[] } => {
 		if (!Array.isArray(rows)) {
 			throw new Error('lexware.sumVouchers expects an array of rows');

@@ -194,7 +194,7 @@ async () => {
 
 `lexware.findVouchers` checks whether a document is already in Lexware before you upload it. The `voucherNumber` filter of `GET /v1/voucherlist` matches exactly, so differently formatted numbers slip through; the helper also finds those:
 
-- It first queries the exact `voucherNumber` (1 request). With `dateFrom` and `dateTo` it then always pages `/v1/voucherlist` within `dateFrom`..`dateTo` (`voucherDateFrom`/`voucherDateTo`, `yyyy-MM-dd`), because an exact hit can belong to another supplier, and scores the rows locally: 1 + pages requests against `maxRequests`. A window with more than `maxPages` pages (default 4, i.e. 1,000 vouchers) throws after its first page instead of checking only part of it: narrow the window, or raise `maxPages` and `maxRequests`.
+- It first queries the exact `voucherNumber` (1 request). With `dateFrom` and `dateTo` it then always pages `/v1/voucherlist` within `dateFrom`..`dateTo` (`voucherDateFrom`/`voucherDateTo`, `yyyy-MM-dd`), because an exact hit can belong to another supplier, adds exact hits outside the window, and scores the rows locally: 1 + pages requests against `maxRequests`. A window with more than `maxPages` pages (default 4, i.e. 1,000 vouchers) throws after its first page instead of checking only part of it: narrow the window, or raise `maxPages` and `maxRequests`.
 - `voucherNumber` is optional: `contactName` and/or `amount` alone work when `dateFrom` and `dateTo` are given. Without a `voucherNumber` the window is required (otherwise it throws before any request); with a `voucherNumber` but no window, an exact-number miss throws instead of scanning, and exact hits are returned without looking for differently formatted numbers.
 - Lexware may store a different `voucherNumber` than the document shows (observed: a payment reference instead of the booking code), so pass `amount`, `contactName` and a window too.
 - `voucherNumber` is compared ignoring case, spaces, dashes, dots and the leading zeros of the first digit group (`123 456 7890` = `1234567890`, `RE-0042` = `RE-42`). `contactName` is a case-insensitive substring or `RegExp`, `amount` matches `totalAmount` within ±0.01, and rows in another `currency` are dropped.
@@ -497,6 +497,7 @@ Important behavior:
 
 - Default read-only mirrors how Cloudflare's OAuth scope template defaults to read-only; Lexware API keys have no equivalent OAuth scopes, so the MCP server provides the safety boundary.
 - Writes should only be enabled when the user explicitly needs a write operation.
+- Even with writes enabled, a `PUT /v1/vouchers/{id}` whose body has no `files` array is rejected, because Lexware would permanently delete the attached files.
 - The API key remains in the host process and is never exposed to sandboxed code.
 
 ### Write allowlist
