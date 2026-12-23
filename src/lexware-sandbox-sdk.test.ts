@@ -109,9 +109,10 @@ test('lexware money helpers reject non-numeric amounts, non-array rows, and frac
 test('lexware.sumVouchers skips only unchecked rows without an amount', () => {
 	const unchecked = { id: 'u1', voucherStatus: 'unchecked' };
 	const nullAmount = { id: 'u2', voucherStatus: 'unchecked', totalAmount: null };
-	const rows = [{ voucherStatus: 'open', totalAmount: 10.1 }, unchecked, { voucherStatus: 'unchecked', totalAmount: '0.20' }, nullAmount];
+	const undefinedAmount = { id: 'u3', voucherStatus: 'unchecked', totalAmount: undefined };
+	const rows = [{ voucherStatus: 'open', totalAmount: 10.1 }, unchecked, { voucherStatus: 'unchecked', totalAmount: '0.20' }, nullAmount, undefinedAmount];
 
-	assert.deepEqual(lexware.sumVouchers(rows), { cents: 1030, counted: 2, skipped: [unchecked, nullAmount] });
+	assert.deepEqual(lexware.sumVouchers(rows), { cents: 1030, counted: 2, skipped: [unchecked, nullAmount, undefinedAmount] });
 	assert.deepEqual(lexware.sumVouchers([]), { cents: 0, counted: 0, skipped: [] });
 	assert.match(messageOf(() => lexware.sumVouchers([{ voucherStatus: 'open' }])), /Missing expected field totalAmount/);
 	assert.match(messageOf(() => lexware.sumVouchers([{ voucherStatus: 'unchecked', totalAmount: 'n/a' }])), /Expected numeric totalAmount/);
@@ -762,7 +763,7 @@ test('lexware.findVouchers falls back to the window when exact hits are in anoth
 const otherSupplier = { id: 'other', voucherNumber: '1001', contactName: 'Other GmbH', totalAmount: 5, voucherDate: '2026-01-02' };
 const realDuplicate = { id: 'real', voucherNumber: '10-01', contactName: 'ACME', totalAmount: 99, voucherDate: '2026-01-05' };
 
-test('lexware.findVouchers also scans the window when no exact hit matches contactName and amount', async () => {
+test('lexware.findVouchers also scans the window when the exact query hits another supplier', async () => {
 	// Once with the exact hit inside the window, once outside it: it is returned exactly once either way.
 	for (const windowRows of [[otherSupplier, realDuplicate], [realDuplicate]]) {
 		const { sdk, inputs } = sdkWith((input) => okResponse({ content: input.query.voucherNumber !== undefined ? [otherSupplier] : windowRows, totalPages: 1, last: true }));
@@ -774,6 +775,26 @@ test('lexware.findVouchers also scans the window when no exact hit matches conta
 	}
 });
 
+test('lexware.findVouchers scans the window even when an exact hit matches every criterion', async () => {
+	const similarSupplier = { id: 'north', voucherNumber: '1001', contactName: 'North ACME GmbH', totalAmount: 99, voucherDate: '2025-01-03' };
+	const { sdk } = sdkWith((input) => okResponse({ content: input.query.voucherNumber !== undefined ? [similarSupplier] : [realDuplicate], totalPages: 1, last: true }));
+
+	const candidates = await sdk.findVouchers({ voucherNumber: '1001', contactName: 'ACME', amount: 99, dateFrom: '2026-01-01', dateTo: '2026-01-31' });
+
+	assert.deepEqual(candidates.map(({ row }) => (row as { id: string }).id), ['real', 'north']);
+});
+
+test('lexware.findVouchers lists a voucher once when window pages overlap', async () => {
+	const { sdk } = sdkWith((input) => okResponse({
+		content: input.query.voucherNumber !== undefined ? [otherSupplier] : input.query.page === 0 ? [otherSupplier, realDuplicate] : [realDuplicate],
+		totalPages: input.query.voucherNumber !== undefined ? 1 : 2,
+	}));
+
+	const candidates = await sdk.findVouchers({ voucherNumber: '1001', amount: 99, dateFrom: '2026-01-01', dateTo: '2026-01-31' });
+
+	assert.deepEqual(candidates.map(({ row }) => (row as { id: string }).id), ['real', 'other']);
+});
+
 test('lexware.findVouchers returns conflicting exact hits without a window, and names them when the window is too large', async () => {
 	const { sdk, inputs } = sdkWith((input) => okResponse({ content: [otherSupplier], totalPages: input.query.voucherNumber !== undefined ? 1 : 9, last: false }));
 
@@ -781,7 +802,7 @@ test('lexware.findVouchers returns conflicting exact hits without a window, and 
 	assert.deepEqual(candidates.map(({ matched }) => matched), [['voucherNumber']]);
 	assert.equal(inputs.length, 1);
 
-	await assert.rejects(() => sdk.findVouchers({ voucherNumber: '1001', amount: 99, dateFrom: '2026-01-01', dateTo: '2026-12-31' }), /has 9 voucherlist pages.*The exact number matched voucher\(s\) other, which differ/);
+	await assert.rejects(() => sdk.findVouchers({ voucherNumber: '1001', amount: 99, dateFrom: '2026-01-01', dateTo: '2026-12-31' }), /has 9 voucherlist pages.*The exact number matched voucher\(s\) other\./);
 });
 
 test('sandbox lexware.findVouchers ranks candidates inside QuickJS', async () => {

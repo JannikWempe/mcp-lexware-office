@@ -93,6 +93,8 @@ export interface WriteRequest {
 	body?: unknown;
 	bodyBase64?: string;
 	multipart?: unknown[];
+	// A string body is sent verbatim; without it, a string is JSON-encoded again.
+	rawBody?: boolean;
 }
 
 // The body as a JSON object, parsing string bodies and reading no body as {}; undefined when it is
@@ -122,11 +124,25 @@ function voucherStatusFinalizing(mode: 'whenSet' | 'unlessUnchecked', request: W
 	return mode === 'unlessUnchecked' && body.voucherStatus === undefined ? 'no voucherStatus' : undefined;
 }
 
+// Whether an upstream server could route the path to /v1/vouchers/{id}: also with percent-encoding, repeated or
+// trailing slashes, ';' parameters or another case, which don't match the catalog template.
+function mayBeVoucherPath(path: string): boolean {
+	let decoded = path;
+	try {
+		decoded = decodeURIComponent(path);
+	} catch {
+		// Malformed encoding: check the path as it is.
+	}
+	return /^\/v1\/vouchers\/[^/]+$/i.test(decoded.replace(/;[^/]*/g, '').replace(/\/{2,}/g, '/').replace(/\/$/, ''));
+}
+
 // Returns why this write is unsafe under any policy, or undefined. Lexware permanently deletes the files a voucher
 // PUT leaves out, so files must be sent explicitly; a body that cannot be read fails closed.
 export function voucherFilesViolation(request: WriteRequest): string | undefined {
-	if (request.operationId !== 'updateVoucher' || Array.isArray(jsonObjectBody(request)?.files)) return undefined;
-	return `${request.method} ${request.path} is blocked: the body has no files array, so Lexware would permanently delete every file attached to the voucher. Use lexware.updateVoucher(id, patch), which keeps them, or send the complete current files array from GET ${request.path} (files: [] only if the voucher has none or all should be deleted).`;
+	if (request.method !== 'PUT' || !mayBeVoucherPath(request.path)) return undefined;
+	const isEncodedTwice = typeof request.body === 'string' && request.rawBody !== true;
+	if (!isEncodedTwice && Array.isArray(jsonObjectBody(request)?.files)) return undefined;
+	return `${request.method} ${request.path} is blocked: the body is not a JSON object with a files array, so Lexware would permanently delete every file attached to the voucher. Use lexware.updateVoucher(id, patch), which keeps them, or send the complete current files array from GET ${request.path} (files: [] only if the voucher has none or all should be deleted).`;
 }
 
 const finalizeModes = new Map(catalogWrites.map((write) => [write.operationId, write.finalizeMode]));

@@ -113,8 +113,8 @@ test('a voucher PUT without a files array is never sent, with or without an allo
 		const { client, calls } = writableClientWithCalls(async () => responseFor(200, '{}', { 'content-type': 'application/json' }), options);
 		const put = (extra: object) => client.request({ method: 'PUT', path: '/v1/vouchers/abc', ...extra });
 
-		for (const extra of [{}, { body: { version: 1 } }, { body: { files: null } }, { body: '{"version":1}', rawBody: true }, { bodyBase64: 'e30=' }]) {
-			await assert.rejects(() => put(extra), /has no files array, so Lexware would permanently delete.*lexware\.updateVoucher/, JSON.stringify(extra));
+		for (const extra of [{}, { body: { version: 1 } }, { body: { files: null } }, { body: '{"version":1}', rawBody: true }, { bodyBase64: 'e30=' }, { body: '{"files":["f-1"]}' }]) {
+			await assert.rejects(() => put(extra), /is not a JSON object with a files array, so Lexware would permanently delete.*lexware\.updateVoucher/, JSON.stringify(extra));
 		}
 		assert.equal(calls.length, 0);
 
@@ -126,12 +126,24 @@ test('a voucher PUT without a files array is never sent, with or without an allo
 	}
 });
 
+test('the voucher files guard also covers paths a server might normalize to /v1/vouchers/{id}', async () => {
+	const { client, calls } = writableClientWithCalls(async () => responseFor(200, '{}', { 'content-type': 'application/json' }));
+
+	for (const path of ['/v1/vouchers/abc/', '/v1/%76ouchers/abc', '/v1//vouchers/abc', '/v1/Vouchers/abc', '/v1/vouchers/abc;x=1', '/v1/vouchers%2Fabc']) {
+		await assert.rejects(() => client.request({ method: 'PUT', path, body: { version: 1 } }), /files array/, path);
+	}
+	assert.equal(calls.length, 0);
+
+	await client.request({ method: 'PUT', path: '/v1/vouchers/abc/custom', body: {} });
+	assert.equal(calls.length, 1);
+});
+
 test('a dry run flags a voucher PUT without a files array as blocked', async () => {
 	const { client, calls } = writableClientWithCalls(async () => responseFor(200, '{}'));
 
 	const response = await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { version: 1 } }, { dryRun: true });
 
-	assert.match(response.planned?.blocked ?? '', /has no files array/);
+	assert.match(response.planned?.blocked ?? '', /is not a JSON object with a files array/);
 	assert.equal(calls.length, 0);
 });
 
