@@ -95,7 +95,7 @@ test('with a write allowlist, only listed writes are sent; reads are unaffected'
 		writeAllow: parseWriteAllow('PUT /v1/vouchers/{id}, POST /v1/invoices'),
 	});
 
-	assert.equal((await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: {} })).status, 200);
+	assert.equal((await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { files: [] } })).status, 200);
 	assert.equal((await client.request({ method: 'POST', path: '/v1/invoices', query: { finalize: false }, body: {} })).status, 200);
 	assert.equal((await client.request({ path: '/v1/contacts' })).status, 200);
 	assert.equal(calls.length, 3);
@@ -106,6 +106,33 @@ test('with a write allowlist, only listed writes are sent; reads are unaffected'
 	await assert.rejects(() => client.request({ method: 'POST', path: '/v1/invoices', query: { finalize: true }, body: {} }), /finalize=true is blocked/);
 	await assert.rejects(() => client.request({ method: 'POST', path: '/v1/invoices?finalize=true', body: {} }), /finalize=true is blocked/);
 	assert.equal(calls.length, 3);
+});
+
+test('a voucher PUT without a files array is never sent, with or without an allowlist', async () => {
+	for (const options of [{}, { writeAllow: parseWriteAllow('updateVoucher?finalize, updateContact') }]) {
+		const { client, calls } = writableClientWithCalls(async () => responseFor(200, '{}', { 'content-type': 'application/json' }), options);
+		const put = (extra: object) => client.request({ method: 'PUT', path: '/v1/vouchers/abc', ...extra });
+
+		for (const extra of [{}, { body: { version: 1 } }, { body: { files: null } }, { body: '{"version":1}', rawBody: true }, { bodyBase64: 'e30=' }]) {
+			await assert.rejects(() => put(extra), /has no files array, so Lexware would permanently delete.*lexware\.updateVoucher/, JSON.stringify(extra));
+		}
+		assert.equal(calls.length, 0);
+
+		await put({ body: { version: 1, files: ['f-1'] } });
+		await put({ body: { version: 1, files: [] } });
+		await put({ body: '{"files":["f-1"]}', rawBody: true, contentType: 'application/json' });
+		await client.request({ method: 'PUT', path: '/v1/contacts/abc', body: { version: 1 } });
+		assert.equal(calls.length, 4);
+	}
+});
+
+test('a dry run flags a voucher PUT without a files array as blocked', async () => {
+	const { client, calls } = writableClientWithCalls(async () => responseFor(200, '{}'));
+
+	const response = await client.request({ method: 'PUT', path: '/v1/vouchers/abc', body: { version: 1 } }, { dryRun: true });
+
+	assert.match(response.planned?.blocked ?? '', /has no files array/);
+	assert.equal(calls.length, 0);
 });
 
 test('writePolicy reports the allowlist, or all when none is set', () => {

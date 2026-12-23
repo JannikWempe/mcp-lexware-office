@@ -73,7 +73,7 @@ test('409 on PUT carries the optimistic locking hint; other 409s do not', async 
 	assert.equal(normalizeIssues(409, 'GET', { message: 'draft' }), undefined);
 	assert.equal(normalizeIssues(409, 'POST', { message: 'duplicate' }), undefined);
 
-	const text = await requestWith(409, 'Conflict', 'text/plain', { method: 'PUT', path: '/v1/vouchers/abc', body: {} });
+	const text = await requestWith(409, 'Conflict', 'text/plain', { method: 'PUT', path: '/v1/vouchers/abc', body: { files: [] } });
 	assert.match(text.issues?.[0]?.hint ?? '', /re-fetch the resource/);
 });
 

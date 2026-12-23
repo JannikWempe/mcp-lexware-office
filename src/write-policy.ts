@@ -122,6 +122,13 @@ function voucherStatusFinalizing(mode: 'whenSet' | 'unlessUnchecked', request: W
 	return mode === 'unlessUnchecked' && body.voucherStatus === undefined ? 'no voucherStatus' : undefined;
 }
 
+// Returns why this write is unsafe under any policy, or undefined. Lexware permanently deletes the files a voucher
+// PUT leaves out, so files must be sent explicitly; a body that cannot be read fails closed.
+export function voucherFilesViolation(request: WriteRequest): string | undefined {
+	if (request.operationId !== 'updateVoucher' || Array.isArray(jsonObjectBody(request)?.files)) return undefined;
+	return `${request.method} ${request.path} is blocked: the body has no files array, so Lexware would permanently delete every file attached to the voucher. Use lexware.updateVoucher(id, patch), which keeps them, or send the complete current files array from GET ${request.path} (files: [] only if the voucher has none or all should be deleted).`;
+}
+
 const finalizeModes = new Map(catalogWrites.map((write) => [write.operationId, write.finalizeMode]));
 
 // Returns why the allowlist blocks this write, or undefined if a rule allows it.

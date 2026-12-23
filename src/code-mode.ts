@@ -6,6 +6,7 @@ import { type CodeExecutor, QuickJsExecutor } from './executor.js';
 import { type LexwareApiClient, type PlannedWrite, type RequestLogEntry, untilAborted } from './lexware-client.js';
 import { lexwareSandbox, stateSandbox } from './lexware-sandbox-sdk.js';
 import { lexwareSpec } from './lexware-spec.js';
+import { sdkReference } from './sdk-docs.js';
 import { SandboxState } from './sandbox-state.js';
 import { truncateJson } from './truncate.js';
 
@@ -131,12 +132,12 @@ export class CodeMode {
 		return toolResult({ ok: true, result: execution.result, logs: execution.logs ?? [], ...audit });
 	}
 
-	// Inject the write mode and allowlist so callers can branch before attempting a write, and
+	// Inject the execute reference (spec.sdk), the write mode and allowlist so callers can branch before attempting a write, and
 	// the connected organization so they can confirm the account. When cancelled before or while
 	// the profile loads, it is skipped; the executor then reports the cancellation.
 	private async sandboxSpec(signal: AbortSignal | undefined, maxAccountWaitMs?: number) {
 		const account: AccountInfo | undefined = signal?.aborted ? undefined : await untilAborted(this.account.get({ maxWaitMs: maxAccountWaitMs }), signal).catch(() => undefined);
-		return { ...lexwareSpec, info: { ...lexwareSpec.info, writesEnabled: this.client.writesEnabled, writePolicy: this.client.writePolicy, account } };
+		return { ...lexwareSpec, info: { ...lexwareSpec.info, writesEnabled: this.client.writesEnabled, writePolicy: this.client.writePolicy, account }, sdk: sdkReference({ cacheEnabled: this.client.cacheEnabled }) };
 	}
 }
 

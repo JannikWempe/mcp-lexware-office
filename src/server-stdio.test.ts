@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { MAX_TOOL_DESCRIPTION_CHARS, sdkReference } from './sdk-docs.js';
+
 const serverEntry = join(dirname(fileURLToPath(import.meta.url)), 'index.js');
 const toolsListSnapshot = join(dirname(fileURLToPath(import.meta.url)), '../src/tools-list.snapshot.json');
 
@@ -126,11 +128,10 @@ test('server lists exactly search and execute with docs and write-mode annotatio
 		assert.match(search.description, /spec\.info\.domainIndex: compact map/);
 		assert.match(search.description, /spec\.info\.writesEnabled/);
 		assert.match(search.description, /spec\.info\.account: the connected organization/);
-		assert.match(execute.description, /lexware\.request returns all HTTP responses/);
-		assert.match(execute.description, /multipart\?: MultipartPart\[\]/);
+		assert.match(search.description, /spec\.sdk: reference for execute/);
 		assert.match(execute.description, /contentPath.*LEXWARE_OFFICE_UPLOAD_DIRS/);
-		assert.match(execute.description, /The tool result includes requests/);
-		assert.match(execute.description, /maxRequests bounds the HTTP attempts actually sent to Lexware, including automatic 429 retries/);
+		// Claude Code cuts longer descriptions of tools that load upfront.
+		for (const tool of tools) assert.ok(tool.description.length <= MAX_TOOL_DESCRIPTION_CHARS, `${tool.name}: ${tool.description.length} characters`);
 		assert.match(execute.inputSchema.properties.maxRequests?.description ?? '', /including automatic 429 retries/);
 		// Started with LEXWARE_OFFICE_ALLOW_WRITES=false.
 		assert.equal(execute.annotations.readOnlyHint, true);
@@ -145,7 +146,8 @@ test('server lists exactly search and execute with docs and write-mode annotatio
 // changes are always deliberate.
 test('instructions, tools/list, prompts/list and skills/list match the snapshot in read-only and writes-enabled mode', async () => {
 	const lexware = await startFakeLexware((_req, res) => res.end());
-	const actual: Record<string, unknown> = {};
+	// spec.sdk holds the reference the execute description points to.
+	const actual: Record<string, unknown> = { sdk: sdkReference({ cacheEnabled: true }) };
 	try {
 		for (const [mode, allowWrites] of [['readOnly', 'false'], ['writesEnabled', 'true']]) {
 			const mcp = await startMcp(lexware.baseUrl, { LEXWARE_OFFICE_ALLOW_WRITES: allowWrites });

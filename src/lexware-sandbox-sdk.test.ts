@@ -106,6 +106,19 @@ test('lexware money helpers reject non-numeric amounts, non-array rows, and frac
 	assert.equal(messageOf(() => lexware.formatMoney(1.5)), 'lexware.formatMoney expects integer cents, got 1.5');
 });
 
+test('lexware.sumVouchers skips only unchecked rows without an amount', () => {
+	const unchecked = { id: 'u1', voucherStatus: 'unchecked' };
+	const nullAmount = { id: 'u2', voucherStatus: 'unchecked', totalAmount: null };
+	const rows = [{ voucherStatus: 'open', totalAmount: 10.1 }, unchecked, { voucherStatus: 'unchecked', totalAmount: '0.20' }, nullAmount];
+
+	assert.deepEqual(lexware.sumVouchers(rows), { cents: 1030, counted: 2, skipped: [unchecked, nullAmount] });
+	assert.deepEqual(lexware.sumVouchers([]), { cents: 0, counted: 0, skipped: [] });
+	assert.match(messageOf(() => lexware.sumVouchers([{ voucherStatus: 'open' }])), /Missing expected field totalAmount/);
+	assert.match(messageOf(() => lexware.sumVouchers([{ voucherStatus: 'unchecked', totalAmount: 'n/a' }])), /Expected numeric totalAmount/);
+	assert.match(messageOf(() => lexware.sumVouchers([{ voucherStatus: 'open', totalAmount: 1 }], 'totalAmt')), /Missing expected field totalAmt/);
+	assert.equal(messageOf(() => lexware.sumVouchers({} as unknown[])), 'lexware.sumVouchers expects an array of rows');
+});
+
 test('lexware.json error includes status, category, and operation metadata', async () => {
 	const { sdk } = sdkWith(() => unauthorized);
 
@@ -745,6 +758,32 @@ test('lexware.findVouchers falls back to the window when exact hits are in anoth
 	assert.deepEqual(candidates.map(({ row, matched }) => [(row as { id: string }).id, matched]), [['eur', ['voucherNumber', 'date']]]);
 });
 
+// The exact query hits another supplier's voucher; the real duplicate has a differently formatted number.
+const otherSupplier = { id: 'other', voucherNumber: '1001', contactName: 'Other GmbH', totalAmount: 5, voucherDate: '2026-01-02' };
+const realDuplicate = { id: 'real', voucherNumber: '10-01', contactName: 'ACME', totalAmount: 99, voucherDate: '2026-01-05' };
+
+test('lexware.findVouchers also scans the window when no exact hit matches contactName and amount', async () => {
+	// Once with the exact hit inside the window, once outside it: it is returned exactly once either way.
+	for (const windowRows of [[otherSupplier, realDuplicate], [realDuplicate]]) {
+		const { sdk, inputs } = sdkWith((input) => okResponse({ content: input.query.voucherNumber !== undefined ? [otherSupplier] : windowRows, totalPages: 1, last: true }));
+
+		const candidates = await sdk.findVouchers({ voucherNumber: '1001', contactName: 'acme', amount: 99, dateFrom: '2026-01-01', dateTo: '2026-01-31' });
+
+		assert.equal(inputs.length, 2);
+		assert.deepEqual(candidates.map(({ row, score }) => [(row as { id: string }).id, score]), [['real', 15], ['other', 9]]);
+	}
+});
+
+test('lexware.findVouchers returns conflicting exact hits without a window, and names them when the window is too large', async () => {
+	const { sdk, inputs } = sdkWith((input) => okResponse({ content: [otherSupplier], totalPages: input.query.voucherNumber !== undefined ? 1 : 9, last: false }));
+
+	const candidates = await sdk.findVouchers({ voucherNumber: '1001', amount: 99 });
+	assert.deepEqual(candidates.map(({ matched }) => matched), [['voucherNumber']]);
+	assert.equal(inputs.length, 1);
+
+	await assert.rejects(() => sdk.findVouchers({ voucherNumber: '1001', amount: 99, dateFrom: '2026-01-01', dateTo: '2026-12-31' }), /has 9 voucherlist pages.*The exact number matched voucher\(s\) other, which differ/);
+});
+
 test('sandbox lexware.findVouchers ranks candidates inside QuickJS', async () => {
 	const client = {
 		request: async (input: unknown) => {
@@ -781,6 +820,8 @@ test('sandbox prelude helpers behave like the TypeScript implementation', async 
 		['requireMoney', [{ a: 1e21 }, 'a']],
 		['sumMoney', [[{ a: '0.1' }, { a: 0.2 }], 'a']],
 		['sumMoney', ['rows', 'a']],
+		['sumVouchers', [[{ totalAmount: 1 }, { voucherStatus: 'unchecked' }]]],
+		['sumVouchers', [[{ voucherStatus: 'open' }]]],
 		['formatMoney', [-5]],
 		['formatMoney', [6039607, 'USD']],
 		['formatMoney', [0.5]],
